@@ -1537,7 +1537,7 @@ try{const pf=Store.get('pref',{});if(isObj(pf)){if(['mix','kn','en'].includes(pf
 addEventListener('error',e=>{try{say('⚠ '+(e.message||'error'),1)}catch(x){}});addEventListener('unhandledrejection',e=>{try{say('⚠ '+((e.reason&&e.reason.message)||'error'),1)}catch(x){}});
 let _day='';const tick=()=>{try{const d=new Date(),y=ymd(d);const L=todayLine(d);const e=$('#todayl');if(e)e.textContent='📅 '+L[0]+' · '+L[2];if(_day&&_day!==y&&!SD.recTouched){$('#fd').value=y;$('#fmo').value=y.slice(0,7);$('#f1').value=$('#f2').value=y}_day=y}catch(e){}};tick();setInterval(tick,30000);
 try{autoRestore();billsRestore();autoBackup();initV3()}catch(e){}
-try{if('serviceWorker' in navigator&&/^https?:$/.test(location.protocol))navigator.serviceWorker.register('sw.js').catch(()=>{})}catch(e){}
+try{if('serviceWorker' in navigator&&/^https?:$/.test(location.protocol))fetch('sw.js',{method:'HEAD'}).then(r=>{if(r.ok)navigator.serviceWorker.register('sw.js').catch(()=>{})}).catch(()=>{})}catch(e){}
 document.addEventListener('pointerdown',unlockAudio,{once:true});document.addEventListener('keydown',unlockAudio,{once:true});
 if(NATIVE()&&window.AndroidVoice.onReady)try{AndroidVoice.onReady()}catch(e){}
 if(NATIVE())setTimeout(()=>{try{if(!SD.on&&(!AndroidVoice.hasMicPermission||AndroidVoice.hasMicPermission()))$('#smic').click()}catch(e){}},1500);   /* Android app: start listening by itself */
