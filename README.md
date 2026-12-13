@@ -1,4 +1,4 @@
-# Simple – Voice Based Business Assistant
+# Simple – Voice Based Business Assistant (index.html is the working file)
 
 A single-page billing and records assistant for a vegetable shop, controlled by voice in **Kannada, English, or both**. The assistant is **Sundri (ಸುಂದ್ರಿ)**.
 
