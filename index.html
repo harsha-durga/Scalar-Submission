@@ -1,5 +1,6 @@
 <!DOCTYPE html>
 <html lang="en" data-theme="fresh"><head><meta charset="utf-8">
+<script>window.addEventListener('error',function(e){try{var d=document.getElementById('errbar');if(!d){d=document.createElement('div');d.id='errbar';d.style.cssText='position:fixed;left:0;right:0;top:0;z-index:99999;background:#b3261e;color:#fff;font:13px sans-serif;padding:8px 10px';(document.body||document.documentElement).appendChild(d)}d.textContent='Problem: '+(e.message||'script error')+' – please use the latest Chrome and refresh'}catch(x){}});</script>
 <title>Simple – Voice Based Business Assistant</title>
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#1f9a55"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><link rel="manifest" href="manifest.webmanifest">
@@ -279,7 +280,7 @@ function translit(s){let o='',inh=false;for(const ch of s){
  else if(ch==='ಂ'){o+='n';inh=false}else if(ch==='ಃ'){o+='h';inh=false}
  else{o+=ch;inh=false}}return o.replace(/n(?=[pbm])/g,'m')}
 function norm(s){return s.normalize('NFC').toLowerCase().replace(/[\u200c\u200d]/g,'').replace(/₹/g,' rupees ').replace(/½/g,' 0.5 ').replace(/¼/g,' 0.25 ').replace(/¾/g,' 0.75 ').replace(/(?:(\d+)\s+)?(\d+)\/(\d+)/g,(m,w,a,b)=>+b?' '+(+((+(w||0))+a/b).toFixed(3))+' ':m).replace(/[೦-೯]/g,d=>d.charCodeAt(0)-0x0CE6)
- .replace(/[^\p{L}\p{M}\p{N}.\s]/gu,' ').replace(/(?<!\d)\.|\.(?!\d)/g,'').replace(/(\d)(?=[^\d\s.])/g,'$1 ').replace(/([\p{L}\p{M}])(?=\d)/gu,'$1 ').replace(/\s+/g,' ').trim()}
+ .replace(/[^\p{L}\p{M}\p{N}.\s]/gu,' ').replace(/\./g,(m,o,str)=>/\d/.test(str[o-1]||'')&&/\d/.test(str[o+1]||'')?'.':'').replace(/(\d)(?=[^\d\s.])/g,'$1 ').replace(/([\p{L}\p{M}])(?=\d)/gu,'$1 ').replace(/\s+/g,' ').trim()}
 
 /* ===== M3 Phonetic skeleton: collapses spelling/vowel-length/aspiration variants ===== */
 const skel=s=>s.toLowerCase().replace(/aa/g,'a').replace(/ee/g,'i').replace(/oo/g,'u').replace(/ii/g,'i').replace(/uu/g,'u')
