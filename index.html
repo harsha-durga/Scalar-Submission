@@ -772,7 +772,7 @@ function speak(m,lang,cb){const fire=()=>{try{cb&&cb()}catch(e){}};
   const fin=()=>{SD.speakUntil=Date.now()+250;setTimeout(flushHeld,320)};clearTimeout(SD.heldTm);SD.heldTm=setTimeout(flushHeld,est+700);
   if(nat){const id=++SD.spkId;SD.nativeCb[id]=()=>{fin();fire()};setTimeout(()=>{if(SD.nativeCb[id]){const f=SD.nativeCb[id];delete SD.nativeCb[id];f()}},est+4000);AndroidVoice.speak(t,lg,1.4,1.03,id);return}
   const u=new SpeechSynthesisUtterance(t);if(v){u.voice=v;u.lang=v.lang}else u.lang=lang==='kn'?'kn-IN':'en-IN';u.pitch=1.4;u.rate=1.03;   /* light, young voice */
-  let ended=false;const once=()=>{if(ended)return;ended=true;fin();fire()};u.onend=once;u.onerror=once;setTimeout(once,est+5000);speechSynthesis.cancel();speechSynthesis.speak(u)}catch(e){fire()}}
+  let ended=false;const once=()=>{if(ended)return;ended=true;fin();fire()};let started=false;u.onstart=()=>{started=true};u.onend=once;u.onerror=once;setTimeout(()=>{if(!started){try{speechSynthesis.cancel()}catch(e){}once()}},1500);setTimeout(once,est+2500);try{speechSynthesis.resume()}catch(e){}speechSynthesis.cancel();setTimeout(()=>{try{speechSynthesis.speak(u)}catch(e){once()}},60)}catch(e){fire()}}
 /* words that arrive while Sundri is speaking are never thrown away – they are held and handled the moment she stops (her own voice is filtered by the echo guard) */
 function flushHeld(){if(Date.now()<SD.speakUntil){clearTimeout(SD.heldTm);SD.heldTm=setTimeout(flushHeld,SD.speakUntil-Date.now()+50);return}const H=SD.held||[];SD.held=[];for(const a of H){try{sundriHandle(a)}catch(e){}}}
 const echoKey=s=>skel(translit(norm(s))).replace(/ /g,'');
@@ -944,15 +944,15 @@ function SundriVoice(btn){let rec=null,running=false,wl=null,rs=0,hb=null,lastEv
  function stop(){SD.on=false;SD.awake=false;SD.await=null;stopRead(true);clearTimeout(SD.awakeTm);clearInterval(hb);try{rec&&rec.stop()}catch(e){}try{NATIVE()&&AndroidVoice.stop()}catch(e){}try{wl&&wl.release()}catch(e){}cutSpeech();ui();baseSt()}
  function go(){if(!SD.on||running)return;
   if(NATIVE()){try{running=true;t0=lastEv=Date.now();AndroidVoice.start(lang())}catch(e){running=false;say('Could not start microphone.',1);stop()}return}
-  try{rec=new SR();rec.lang=lang();rec.continuous=true;rec.interimResults=true;rec.maxAlternatives=5;if(!navigator.onLine&&'processLocally' in rec)rec.processLocally=true;t0=Date.now();
-  rec.onstart=()=>{running=true;t0=lastEv=Date.now();$('#dbg').textContent='mic: listening'};
-  rec.onresult=e=>{for(let k=e.resultIndex;k<e.results.length;k++){const r=e.results[k];onRes(Array.from(r).map(a=>a.transcript),r.isFinal)}};
-  rec.onerror=e=>onErr(e.error);
-  rec.onend=onEnd;
+  try{try{rec&&(rec.onend=rec.onresult=rec.onerror=rec.onstart=null,rec.abort())}catch(e){}const me=rec=new SR();rec.lang=lang();rec.continuous=true;rec.interimResults=true;rec.maxAlternatives=5;if(!navigator.onLine&&'processLocally' in rec)rec.processLocally=true;t0=Date.now();
+  rec.onstart=()=>{if(me!==rec)return;running=true;t0=lastEv=Date.now();$('#dbg').textContent='mic: listening'};
+  rec.onresult=e=>{if(me!==rec)return;for(let k=e.resultIndex;k<e.results.length;k++){const r=e.results[k];onRes(Array.from(r).map(a=>a.transcript),r.isFinal)}};
+  rec.onerror=e=>{if(me!==rec)return;onErr(e.error)};
+  rec.onend=()=>{if(me!==rec)return;onEnd()};
   rec.start()}catch(e){running=false;say('Could not start microphone.',1);stop()}}
  document.addEventListener('visibilitychange',()=>{if(SD.on&&document.visibilityState==='visible'){lock();go()}});
  btn.onclick=()=>{unlockAudio();if(!SR&&!NATIVE()){say('Speech input needs Chrome (or the Android app). You can type commands below.',1);runCheck(true);return}if(SD.on){stop();return}if(cur&&cur!==stop)cur();cur=stop;SD.on=true;rs=0;lastErr='';lock();ui();baseSt();go();runCheck(true);
-  hb=setInterval(()=>{if(!SD.on)return;if(!running)go();else if(Date.now()-lastEv>75000){try{rec&&rec.abort()}catch(e){}try{NATIVE()&&AndroidVoice.stop()}catch(e){}running=false;setTimeout(go,300)}},20000)};ui()}
+  hb=setInterval(()=>{if(!SD.on)return;try{if(SD.held&&SD.held.length&&Date.now()>=SD.speakUntil)flushHeld()}catch(e){}if(!running)go();else if(Date.now()-lastEv>35000){try{rec&&rec.abort()}catch(e){}try{NATIVE()&&AndroidVoice.stop()}catch(e){}running=false;setTimeout(go,300)}},10000)};ui()}
 /* Android app (WebView) → page callbacks. The Android wrapper calls these; in a normal browser they are never used. */
 window.SimpleVoice={onResult:(a,f)=>{try{SD.io&&SD.io.res(typeof a==='string'?JSON.parse(a):a,!!f,null)}catch(e){}},onEnd:()=>{try{SD.io&&SD.io.end()}catch(e){}},onError:c=>{try{SD.io&&SD.io.err(c)}catch(e){}},
  onSpeakEnd:id=>{const f=SD.nativeCb[id];if(f){delete SD.nativeCb[id];f()}},onBack:()=>{if(SD.tab!=='bill'){setTab('bill');return true}return false}};
