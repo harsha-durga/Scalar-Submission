@@ -271,6 +271,7 @@ tr.hdr td{font-size:11px;color:var(--mu)}
 <div id="totbar"><div><span>Total · ಒಟ್ಟು</span><b id="totv">₹0</b></div></div>
 <script>
 "use strict";
+/* Reliability patch 2026-12-14: resilient microphone retries, visibility-aware recovery, single startup check. */
 /* ===== M1 Storage: prefixed, failure-safe persistence · one-time migration from earlier versions · data sanitisers ===== */
 const PFX='simple.';
 const Store={get(k,d){try{const v=localStorage.getItem(PFX+k);return v?JSON.parse(v):d}catch(e){return d}},set(k,v){try{localStorage.setItem(PFX+k,JSON.stringify(v));return true}catch(e){return false}}};
@@ -984,41 +985,79 @@ function sundriHandle(alts,opt){alts=alts.filter(Boolean);if(!alts.length)return
  try{if(!(r.kind==='none'&&!SD.await&&nearAsk(r)))run(r)}catch(e){say('Error: '+e.message,1);flash('er','ಅಣ್ಣಾ ಗೊತ್ತಾಗಲಿಲ್ಲ')}finally{SD.addr=false}
  if(SD.read&&SD.read.paused&&!SD.await)resumeRead(1200)}
 /* ===== M23 Sundri listening engine: continuous, self-restarting, echo-safe ===== */
-function SundriVoice(btn){let rec=null,running=false,wl=null,rs=0,hb=null,lastEv=Date.now(),netSaid=0,t0=0,lastErr='',goTm=0,fixAt=0,ttsBad=0;
+function SundriVoice(btn){
+ let rec=null,running=false,wl=null,lockPending=false,rs=0,hb=null,lastEv=Date.now(),netSaid=0,t0=0,lastErr='',goTm=0,fixAt=0,ttsBad=0;
  const ui=()=>{btn.textContent=SD.on?'⏹ Stop Sundri':'🎤 Start Sundri';btn.classList.toggle('on',SD.on)};
- const lock=async()=>{try{if(navigator.wakeLock&&SD.on)wl=await navigator.wakeLock.request('screen')}catch(e){}};
+ const lock=async()=>{
+  if(!navigator.wakeLock||!SD.on||lockPending||(wl&&!wl.released))return;
+  lockPending=true;
+  try{const x=await navigator.wakeLock.request('screen');if(SD.on)wl=x;else try{x.release()}catch(e){}}
+  catch(e){}finally{lockPending=false}
+ };
  const lang=()=>CFG.lang==='en'?'en-IN':'kn-IN';
+ const retryDelay=()=>Math.min(6000,250*Math.pow(1.55,Math.min(rs,8)));
+ const scheduleGo=delay=>{
+  if(!SD.on||document.visibilityState!=='visible'||goTm)return;
+  goTm=setTimeout(()=>{goTm=0;go()},Math.max(150,delay||250));
+ };
  const onRes=(alts,fin)=>{rs=0;lastEv=Date.now();alts=(alts||[]).filter(Boolean);if(!alts.length)return;
   if(fin){if(Date.now()<SD.speakUntil){SD.held.push(alts);if(SD.held.length>6)SD.held.shift()}else sundriHandle(alts)}
   else{$('#sheard').textContent=alts[0];if(!SD.awake&&toks(alts[0]).some(isWake))setSt('li','Sundri here…');clearTimeout(SD.eTm);const tx=alts[0];SD.eTm=setTimeout(()=>earlyTry(tx),480)}};
- const fatal=code=>{const m=RP[code==='audio-capture'?'nomic':'micdenied']();say(ERR[code]||'Mic error',1);flash('er',m[SD.lang==='kn'?0:2],4000);speak(m,CFG.lang==='en'?'en':'kn');stop()};
- const onErr=code=>{lastEv=Date.now();lastErr=code;if(['not-allowed','service-not-allowed','audio-capture'].includes(code))fatal(code);else if(code==='network'){say(ERR.network,1);if(Date.now()-netSaid>60000){netSaid=Date.now();const m=RP.neterr();flash('er',m[SD.lang==='kn'?0:2],3500);speak(m,CFG.lang==='en'?'en':'kn')}}};
- /* a session that lived a while (or heard something) is normal – Android ends one after every silence; only a run of instant failures stops her */
- const onEnd=()=>{running=false;if(!SD.on)return;if(Date.now()-t0>(SD.rsMin||3000))rs=0;if(++rs>12){say('Microphone keeps failing'+(lastErr?' ('+lastErr+')':'')+' – tap Start again, or open the page in Chrome / use the Android app.',1);flash('er','Mic problem · '+(lastErr||'stopped'),5000);stop();return}clearTimeout(goTm);goTm=setTimeout(()=>{goTm=0;go()},Math.min(1500,60*rs))};
- SD.rsMin=3000;SD.io={res:onRes,err:onErr,end:onEnd};SD.restart=()=>{try{rec&&rec.abort()}catch(e){}try{NATIVE()&&AndroidVoice.stop()}catch(e){}running=false;setTimeout(go,150)};
- function stop(){SD.on=false;SD.awake=false;SD.await=null;stopRead(true);clearTimeout(SD.awakeTm);clearInterval(hb);try{rec&&rec.stop()}catch(e){}try{NATIVE()&&AndroidVoice.stop()}catch(e){}try{wl&&wl.release()}catch(e){}cutSpeech();ui();baseSt()}
- function go(){if(!SD.on||running)return;
-  if(NATIVE()){try{running=true;t0=lastEv=Date.now();AndroidVoice.start(lang())}catch(e){running=false;say('Could not start microphone.',1);stop()}return}
-  try{try{rec&&(rec.onend=rec.onresult=rec.onerror=rec.onstart=null,rec.abort())}catch(e){}const me=rec=new SR();rec.lang=lang();rec.continuous=true;rec.interimResults=true;rec.maxAlternatives=5;if(!navigator.onLine&&'processLocally' in rec)rec.processLocally=true;t0=Date.now();
-  rec.onstart=()=>{if(me!==rec)return;running=true;t0=lastEv=Date.now();$('#dbg').textContent='mic: listening'};
-  rec.onresult=e=>{if(me!==rec)return;for(let k=e.resultIndex;k<e.results.length;k++){const r=e.results[k];onRes(Array.from(r).map(a=>a.transcript),r.isFinal)}};
-  rec.onerror=e=>{if(me!==rec)return;onErr(e.error)};
-  rec.onend=()=>{if(me!==rec)return;onEnd()};
-  rec.start()}catch(e){running=false;lastErr='start-failed';if(++rs>12){say('Could not start microphone.',1);stop();return}clearTimeout(goTm);goTm=setTimeout(()=>{goTm=0;go()},Math.min(2000,200*rs))}}
- document.addEventListener('visibilitychange',()=>{if(SD.on&&document.visibilityState==='visible'){lock();go()}});
- btn.onclick=()=>{unlockAudio();if(!SR&&!NATIVE()){say('Speech input needs Chrome (or the Android app). You can type commands below.',1);runCheck(true);return}if(SD.on){stop();return}if(cur&&cur!==stop)cur();cur=stop;SD.on=true;rs=0;lastErr='';lock();ui();baseSt();go();runCheck(true);
-  hb=setInterval(health,1000)};ui()
- /* self-check every second: a few comparisons only, so it costs nothing – and it repairs whatever got stuck */
- function health(){if(!SD.on)return;const n=Date.now(),fix=w=>{SD.fixes=(SD.fixes||0)+1;fixAt=n;try{$('#dbg').textContent='self-check: '+w}catch(e){}};
+ const fatal=code=>{const m=RP[code==='audio-capture'?'nomic':'micdenied']();stop();say(ERR[code]||'Mic error',1);flash('er',m[SD.lang==='kn'?0:2],4000);speak(m,CFG.lang==='en'?'en':'kn')};
+ const onErr=code=>{lastEv=Date.now();lastErr=code;
+  if(['not-allowed','service-not-allowed','audio-capture'].includes(code)){fatal(code);return}
+  if(code==='network'&&Date.now()-netSaid>60000){netSaid=Date.now();say(ERR.network,1);const m=RP.neterr();flash('er',m[SD.lang==='kn'?0:2],3500);speak(m,CFG.lang==='en'?'en':'kn')}
+ };
+ /* Transient recognition endings are retried with back-off. Only permission/device errors require owner action. */
+ const onEnd=()=>{running=false;if(!SD.on)return;if(Date.now()-t0>(SD.rsMin||3000))rs=0;rs=Math.min(rs+1,10);scheduleGo(retryDelay())};
+ SD.rsMin=3000;SD.io={res:onRes,err:onErr,end:onEnd};
+ SD.restart=()=>{clearTimeout(goTm);goTm=0;try{rec&&rec.abort()}catch(e){}try{NATIVE()&&AndroidVoice.stop()}catch(e){}running=false;scheduleGo(180)};
+ function stop(){SD.on=false;SD.awake=false;SD.await=null;stopRead(true);clearTimeout(SD.awakeTm);clearTimeout(goTm);goTm=0;clearInterval(hb);hb=null;
+  try{if(rec){rec.onend=rec.onresult=rec.onerror=rec.onstart=null;rec.stop()}}catch(e){}
+  try{NATIVE()&&AndroidVoice.stop()}catch(e){}try{wl&&wl.release()}catch(e){}wl=null;cutSpeech();ui();baseSt()}
+ function go(){
+  if(!SD.on||running||document.visibilityState!=='visible')return;
+  if(NATIVE()){
+   try{if(AndroidVoice.hasMicPermission&&!AndroidVoice.hasMicPermission()){fatal('not-allowed');return}
+    t0=lastEv=Date.now();AndroidVoice.start(lang());running=true;return
+   }catch(e){running=false;lastErr='native-start-failed';rs=Math.min(rs+1,10);scheduleGo(retryDelay());return}
+  }
+  try{
+   try{if(rec){rec.onend=rec.onresult=rec.onerror=rec.onstart=null;rec.abort()}}catch(e){}
+   const me=rec=new SR();me.lang=lang();me.continuous=true;me.interimResults=true;me.maxAlternatives=5;
+   if(!navigator.onLine&&'processLocally' in me)me.processLocally=true;
+   t0=Date.now();
+   me.onstart=()=>{if(me!==rec)return;running=true;rs=0;lastErr='';t0=lastEv=Date.now();$('#dbg').textContent='mic: listening'};
+   me.onresult=e=>{if(me!==rec)return;for(let k=e.resultIndex;k<e.results.length;k++){const r=e.results[k];onRes(Array.from(r).map(a=>a.transcript),r.isFinal)}};
+   me.onerror=e=>{if(me!==rec)return;onErr(e.error)};
+   me.onend=()=>{if(me!==rec)return;onEnd()};
+   me.start();
+  }catch(e){running=false;lastErr='start-failed';rs=Math.min(rs+1,10);scheduleGo(retryDelay())}
+ }
+ document.addEventListener('visibilitychange',()=>{
+  if(!SD.on)return;
+  if(document.visibilityState==='visible'){lock();clearTimeout(goTm);goTm=0;if(!running)go()}
+  else{try{wl&&wl.release()}catch(e){}wl=null}
+ });
+ btn.onclick=()=>{
+  unlockAudio();
+  if(!SR&&!NATIVE()){say('Speech input needs Chrome (or the Android app). You can type commands below.',1);runCheck(true);return}
+  if(SD.on){stop();return}
+  if(cur&&cur!==stop)cur();cur=stop;SD.on=true;rs=0;lastErr='';lock();ui();baseSt();runCheck(false);go();
+  if(!hb)hb=setInterval(health,1500)
+ };
+ ui();
+ /* Lightweight watchdog: no work while stopped or backgrounded. */
+ function health(){if(!SD.on||document.visibilityState!=='visible')return;const n=Date.now(),fix=w=>{SD.fixes=(SD.fixes||0)+1;fixAt=n;try{$('#dbg').textContent='self-check: '+w}catch(e){}};
   try{
    if(SD.held&&SD.held.length&&n>=SD.speakUntil+400){flushHeld();fix('released held words')}
    if(SD.speakUntil-n>9000){SD.speakUntil=n;fix('reset stuck speaking timer')}
    if('speechSynthesis' in window&&!NATIVE()){const ss=speechSynthesis;if(ss.paused){try{ss.resume()}catch(e){}fix('voice resumed')}
     if(ss.speaking&&n>SD.speakUntil+4000){if(++ttsBad>=2){try{ss.cancel()}catch(e){}ttsBad=0;fix('stuck voice cleared')}}else ttsBad=0}
-   if(document.visibilityState==='visible'&&SD.on&&(!wl||wl.released)&&navigator.wakeLock)lock();
+   if(SD.on&&(!wl||wl.released)&&navigator.wakeLock)lock();
    if(SD.await&&SD.await.t&&n>SD.await.t+60000){SD.await=null;fix('old question dropped')}
-   if(!running){if(!goTm){go();if(n-fixAt>5000)fix('microphone restarted')}}
-   else if(n-lastEv>30000){try{rec&&(rec.onend=rec.onresult=rec.onerror=rec.onstart=null,rec.abort())}catch(e){}try{NATIVE()&&AndroidVoice.stop()}catch(e){}running=false;fix('silent microphone restarted');setTimeout(go,200)}
+   if(!running&&!goTm){go();if(n-fixAt>5000)fix('microphone restarted')}
+   else if(running&&n-lastEv>30000){try{if(rec){rec.onend=rec.onresult=rec.onerror=rec.onstart=null;rec.abort()}}catch(e){}try{NATIVE()&&AndroidVoice.stop()}catch(e){}running=false;rs=Math.min(rs+1,10);fix('silent microphone restarted');scheduleGo(250)}
    const bt=btn.textContent;if((SD.on&&bt.indexOf('Stop')<0)||(!SD.on&&bt.indexOf('Start')<0))ui()
   }catch(e){}}
  }
@@ -1141,7 +1180,7 @@ function runCheck(speakIt){SYSL=sysCheck();renderCheck();if(speakIt){const bad=S
  return SYSL}
 /* the first tap also unlocks speech on phones (browsers allow voice only after a touch) */
 let _unl=false;function unlockAudio(){if(_unl)return;_unl=true;try{if('speechSynthesis' in window){const u=new SpeechSynthesisUtterance(' ');u.volume=0;speechSynthesis.speak(u)}}catch(e){}try{const A=window.AudioContext||window.webkitAudioContext;if(A){SD.ac=SD.ac||new A();SD.ac.resume&&SD.ac.resume()}}catch(e){}
- if(!_spokeChk){_spokeChk=true;setTimeout(()=>runCheck(true),400)}}
+ /* Startup diagnostics run once from the Start button, not from every first screen tap. */}
 /* ---- 5. automatic safety copies: last 3 days, restored if the main data ever turns up empty ---- */
 function autoBackup(){try{const d=ymd(new Date()),b=Store.get('autobak',{});if(b.d===d)return;const keep=(b.list||[]).filter(x=>x.d!==d).slice(-2);keep.push({d,cat:S.cat,bills:S.bills.slice(-400),dues:S.dues,settled:S.settled});Store.set('autobak',{d,list:keep})}catch(e){}}
 function autoRestore(){try{if(S.cat.length)return false;const b=Store.get('autobak',{}),x=(b.list||[]).slice(-1)[0];if(!x||!Array.isArray(x.cat)||!x.cat.length)return false;S.cat=cleanCat(x.cat);if(!S.bills.length)S.bills=cleanBills(x.bills||[]);if(!Object.keys(S.dues).length)S.dues=cleanDues(x.dues||{});buildItems();save();say('⚠ Item list was empty – restored from the automatic copy of '+x.d,1);return true}catch(e){return false}}
@@ -1416,7 +1455,7 @@ addEventListener('online',()=>{net();if(SD.on){SD.lang=CFG.lang==='en'?'en':'kn'
 addEventListener('offline',()=>{net();if(SD.on){SD.lang=CFG.lang==='en'?'en':'kn';const m=RP.neterr();flash('er',m[SD.lang==='kn'?0:2],3500);speak(m,SD.lang)}});
 window.onerror=m=>{say('Error: '+m,1)};
 function applyPrefs(){$('#lang').value=CFG.lang;$('#theme').value=CFG.theme;document.documentElement.setAttribute('data-theme',CFG.theme);$('#mute').textContent=CFG.mute?'🔇 Voice off':'🔊 Voice on';Store.set('pref',{lang:CFG.lang,theme:CFG.theme,mute:CFG.mute})}
-$('#lang').onchange=()=>{CFG.lang=$('#lang').value;applyPrefs();render();if(SD.on){say('Language changed – tap Stop and Start Sundri to apply.')}};
+$('#lang').onchange=()=>{CFG.lang=$('#lang').value;applyPrefs();render();if(SD.on){say('Language changed. Restarting microphone…');SD.restart&&SD.restart()}};
 $('#theme').onchange=()=>{CFG.theme=$('#theme').value;applyPrefs()};
 $('#mute').onclick=()=>{CFG.mute=!CFG.mute;try{speechSynthesis.cancel()}catch(e){}applyPrefs()};
 SundriVoice($('#smic'));
